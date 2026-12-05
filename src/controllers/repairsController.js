@@ -5,13 +5,13 @@
 
   The five CRUD handlers of the Session 18 lab, on the repair resource.
   The router (routes/repairs.js) only maps verbs and paths to these functions;
-  the data is read and changed through the tables of data/store.js (all, find,
+  the data is read and changed through the models of models/index.js (all, find,
   insert, replace, remove), never directly from the route. Every handler follows
   the same order: find the row (404), check the body with the validator (400),
-  then change the store.
+  then change the data.
 */
 
-const { repairs, customers, stores } = require("../data/store");
+const { repairs, customers, stores } = require("../models");
 const { validateRepair } = require("../validators/repairsValidator");
 
 // Copies ONLY the fields the API knows, so anything else the client sent is

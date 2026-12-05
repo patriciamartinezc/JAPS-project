@@ -5,13 +5,13 @@
 
   The five CRUD handlers of the Session 18 lab, on the order item resource.
   The router (routes/orderItems.js) only maps verbs and paths to these functions;
-  the data is read and changed through the tables of data/store.js (all, find,
+  the data is read and changed through the models of models/index.js (all, find,
   insert, replace, remove), never directly from the route. Every handler follows
   the same order: find the row (404), check the body with the validator (400),
-  then change the store.
+  then change the data.
 */
 
-const { orderItems, orders, garments } = require("../data/store");
+const { orderItems, orders, garments } = require("../models");
 const { validateOrderItem } = require("../validators/orderItemsValidator");
 
 // Copies ONLY the fields the API knows, so anything else the client sent is

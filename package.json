@@ -8,8 +8,7 @@
     "dev": "node --watch --env-file=.env src/server.js",
     "db:migrate": "node --env-file=.env src/db/migrate.js",
     "db:reset": "node --env-file=.env src/db/reset.js",
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "reset": "node -e \"require('fs').rmSync('japs.db', { force: true }); console.log('japs.db deleted: the next npm start begins from the seed data')\""
+    "test": "echo \"Error: no test specified\" && exit 1"
   },
   "repository": {
     "type": "git",

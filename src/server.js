@@ -7,11 +7,10 @@
   port. Run with: npm start
 */
 const app = require("./app");
-const { storeKind } = require("./data/store");
 
 const PORT = process.env.PORT || 3000;
 
 app.listen(PORT, () => {
   console.log(`JAPS running at http://localhost:${PORT}`);
-  console.log(`Data stored in: ${storeKind}`);
+  console.log(`Data stored in: SQLite (${process.env.DATABASE_FILE})`);
 });

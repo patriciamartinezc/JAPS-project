@@ -7,14 +7,16 @@ JAPS is a fictional clothing brand from Madrid. This practice adds a REST API (N
 
 ## Run it
 
-Requires Node 18+. Nothing else. (The SQLite database uses `node:sqlite`, which is built into Node 22.5 and later; on an older Node the server still starts and keeps the data in memory instead.)
+Requires Node 20.6 or later (we developed it with Node 24). The database is SQLite through better-sqlite3, which npm installs with the rest of the packages.
 
-```
-npm install
-npm start          -> open http://localhost:3000
-```
+    copy .env.example .env      (on Mac or Linux: cp .env.example .env)
+    npm install
+    npm run db:reset
+    npm start          -> open http://localhost:3000
 
-Open the site at `http://localhost:3000`, never by double-clicking an HTML file: the pages call the API with relative URLs (`/api/...`), which only work when the page comes from the same server. The data lives in a SQLite database, the file `japs.db`, which is created the first time the server starts and filled with the seed rows of `src/data/seed.js`. It survives restarts; `npm run reset` deletes the file, so the next `npm start` begins again from the seed data. Node 22 prints an `ExperimentalWarning` about SQLite: that is normal.
+Open the new .env file and put your own long random string in JWT_SECRET (it is used for the login in Part B). The .env file is never committed; .env.example shows the names of the variables with fake values.
+
+Open the site at http://localhost:3000, never by double-clicking an HTML file: the pages call the API with relative URLs (/api/...), which only work when the page comes from the same server. The data lives in a SQLite file, app.db, built by npm run db:reset from the numbered migrations in migrations/ and the demo rows of seed.sql. npm run db:migrate applies only the migrations that are still pending.
 
 ## Resources
 
@@ -1383,9 +1385,10 @@ The first folder is a full CRUD on garments: list, create (it saves the new id i
 - **Why do searching and filtering happen on the server?** The page would otherwise have to download every garment to decide which ones to show. Filtering on the server sends only what was asked for, keeps the rule in one place (the same `?search=` works from Postman and from any other client) and still works unchanged when the list is much longer or comes from a database.
 - **Validation lives in two places on purpose.** The browser checks first for instant feedback (it uses `validateEmail` from our Session 8 `exercises.js`), but the server validates every request, because anyone can call the API without the page.
 - **A controller checks references.** A validator only says whether the body is well-formed; whether `garmentId: 7` really exists needs the data, so the controller answers 400 `no garment with that id`.
-- **The database (bonus): a real SQLite store behind the same `store.js` interface.** Every resource is a table in `japs.db`. `src/data/store.js` gives each table five methods (`all`, `find`, `insert`, `replace`, `remove`) and the controllers only use those, so the routes, the validators and the pages did not change when the arrays were replaced. The ids come from the database (`AUTOINCREMENT`: an id is never reused), booleans are stored as 0/1 and turned back into true/false, and every query uses `?` placeholders so a client can never inject SQL. If SQLite cannot start, `store.js` falls back to in-memory arrays behind the same five methods.
-- **Why `node:sqlite` and not a package.** It is built into Node 22, so `npm install` still installs only Express. We first tried `better-sqlite3`, but it has to be compiled during install and that failed on a clean machine.
-- **Deleting does not cascade.** Deleting a garment does not delete its reviews or order items; their tables show `#7` instead of a name. It keeps the practice simple, and SQLite foreign keys with `ON DELETE` rules would be the real fix.
+- **The database: SQLite behind one model per resource.** The schema is in migrations/001_init.sql and the demo data in seed.sql. Only the files in src/models/ run SQL, and the controllers call the same five methods as before (all, find, insert, replace, remove). Every value goes through a ? placeholder, and the garments filters and /stats run in SQL (WHERE ... LIKE ?, COUNT, AVG and GROUP BY).
+- **What happens when we delete something (ON DELETE).** Deleting an order deletes its lines (CASCADE), and deleting a garment deletes its reviews (CASCADE), because they have no meaning alone. A customer with orders or repairs, a store with repairs, and a garment that appears in an order line cannot be deleted (RESTRICT), so the history of the shop is never lost. To retire a garment we mark it as out of stock instead of deleting it.
+- **Why 409.** When a database rule is broken (a UNIQUE value that already exists, or a record that other records still point at), the models let the error travel up and the error handler in app.js answers 409 Conflict with a short message.
+- **Why better-sqlite3.** The practice asks for it. In Practice 1 it failed to compile on a clean machine, so we used node:sqlite; with Node 24 it installs without problems.
 
 ## Known limitations
 
@@ -1396,5 +1399,4 @@ The first folder is a full CRUD on garments: list, create (it saves the new id i
 - **Port:** the server uses port 3000 by default; set the `PORT` environment variable to change it.
 
 ## AI
-
-See AI/ai-report.docx.
+See AI/ai-report.docx (Practice 1) and AI/ai-report-p2.docx (Practice 2). The log of the Part A iterations is in AI/log-p2-A.md.

@@ -5,13 +5,13 @@
 
   The five CRUD handlers of the Session 18 lab, on the garment resource.
   The router (routes/garments.js) only maps verbs and paths to these functions;
-  the data is read and changed through the tables of data/store.js (all, find,
+  the data is read and changed through the models of models/index.js (all, find,
   insert, replace, remove), never directly from the route. Every handler follows
   the same order: find the row (404), check the body with the validator (400),
-  then change the store.
+  then change the data.
 */
 
-const { garments } = require("../data/store");
+const { garments } = require("../models");
 const { validateGarment, CATEGORIES } = require("../validators/garmentsValidator");
 
 // Copies ONLY the fields the API knows, so anything else the client sent is
@@ -36,6 +36,7 @@ function pickGarment(data) {
 // ones answers 400 with the same { errors: [...] } shape as a bad body; an
 // empty value (?category=) counts as "not given", because that is what an
 // empty <select> option sends.
+// The filtering itself runs in SQL, inside garments.all(filters) of models/garmentsModel.js.
 function listGarments(req, res) {
   const { search, category, inStock } = req.query;
   const errors = [];
@@ -53,45 +54,21 @@ function listGarments(req, res) {
     return res.status(400).json({ errors });
   }
 
-  let result = garments.all();
-  if (search) {
-    const term = search.trim().toLowerCase();
-    result = result.filter((garment) => garment.name.toLowerCase().includes(term));
-  }
-  if (category) {
-    result = result.filter((garment) => garment.category === category);
-  }
-  if (inStock) {
-    result = result.filter((garment) => garment.inStock === (inStock === "true"));
-  }
-  res.json(result);
+  const filters = {
+    search,
+    category,
+    inStock: inStock === undefined || inStock === "" ? undefined : inStock === "true",
+  };
+  res.json(garments.all(filters));
 }
 
 // GET /api/garments/stats - a summary computed on EVERY request from the
 // current data, never stored, so it is always up to date after a POST, PUT
 // or DELETE. The route is declared before /:id in routes/garments.js,
 // otherwise Express would read "stats" as an id.
+// The numbers are computed in SQL (COUNT, AVG, GROUP BY) by garments.stats() in models/garmentsModel.js.
 function garmentStats(req, res) {
-  const rows = garments.all();
-  const total = rows.length;
-  const inStock = rows.filter((garment) => garment.inStock).length;
-
-  let sum = 0;
-  for (const garment of rows) {
-    sum += garment.price;
-  }
-  const averagePrice = total === 0 ? 0 : Math.round((sum / total) * 100) / 100;
-
-  // every category appears, even with 0 garments
-  const byCategory = {};
-  for (const category of CATEGORIES) {
-    byCategory[category] = 0;
-  }
-  for (const garment of rows) {
-    byCategory[garment.category] += 1;
-  }
-
-  res.json({ total, inStock, averagePrice, byCategory });
+  res.json(garments.stats());
 }
 
 // GET /api/garments/:id

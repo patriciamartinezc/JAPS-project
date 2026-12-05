@@ -65,6 +65,15 @@ app.use((err, req, res, next) => {
   if (err.type === "entity.parse.failed") {
     return res.status(400).json({ error: "Request body is not valid JSON" });
   }
+  // A database rule was broken: a UNIQUE value that already exists, or a record
+  // that other records still point at (RESTRICT). The caller's request clashes
+  // with the current data, so 409 Conflict.
+  if (err.code === "SQLITE_CONSTRAINT_UNIQUE") {
+    return res.status(409).json({ error: "That value already exists" });
+  }
+  if (err.code === "SQLITE_CONSTRAINT_FOREIGNKEY") {
+    return res.status(409).json({ error: "This record is linked to other records and cannot be changed or deleted" });
+  }
 
   // The details go to the terminal only. The client gets a short message and
   // never a stack trace, because a stack shows how the server is built.

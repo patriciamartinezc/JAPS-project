@@ -683,9 +683,9 @@ reset.js also deletes any -wal, -shm and -journal files next to the database fil
 We did not need a second prompt for the schema. The only change was the example path in the error messages (./data/japs.db -> ./app.db).
 
 
-## Iteración 2 con los mismos cuatro títulos 
+## Iteración 2 
 This iteration is for the models. 
-### Prompt enviado.
+### Prompt enviado
 ROLE AND CONTEXT
 You are a backend developer with experience in Node.js and SQLite.
 
@@ -863,6 +863,666 @@ Give me exactly these files, each in its own code block with its path as the tit
 Before each file, write one sentence explaining what it does.
 After the files, list every SQL statement of garmentsModel.js so I can check that all values use ?.
 If the answer is too long for one message, stop after a complete file and I will type "continue".
-### Qué devolvió la IA.
-### Qué encontré mal y cómo lo detecté. 
-### Qué le dije después / qué cambié a mano.
+### Qué devolvió la IA
+The AI returned src/models/index.js and the ten model files, each with a short explanation, plus the list of every SQL statement of garmentsModel.js. It assumed that src/db/connection.js exports the database directly with module.exports = db, which is how ours works.
+
+It also warned us about one limitation: SQLite's LIKE is case-insensitive only for ASCII letters, so searching for "á" would not match "Á". All our garment names are plain ASCII, so it does not affect our shop.
+
+AI Claude model answer:
+I'm assuming src/db/connection.js exports the better-sqlite3 Database instance directly (module.exports = db). If it exports { db }, change the one require line in each model.
+
+src/models/index.js gathers the ten models into the single object the controllers import.
+
+js
+const garments = require("./garmentsModel");
+const stores = require("./storesModel");
+const looks = require("./looksModel");
+const customers = require("./customersModel");
+const orders = require("./ordersModel");
+const orderItems = require("./orderItemsModel");
+const repairs = require("./repairsModel");
+const reviews = require("./reviewsModel");
+const fabrics = require("./fabricsModel");
+const workshops = require("./workshopsModel");
+
+module.exports = {
+  garments,
+  stores,
+  looks,
+  customers,
+  orders,
+  orderItems,
+  repairs,
+  reviews,
+  fabrics,
+  workshops,
+};
+
+garmentsModel.js is the garments CRUD, plus SQL filtering in all(filters) and SQL-computed stats().
+
+js
+const db = require("../db/connection");
+
+const CATEGORIES = ["shirts", "dresses", "skirts", "jackets", "trousers", "shoes", "bags"];
+
+const COLUMNS = "id, name, category, price, material, in_stock AS inStock, image";
+
+const selectAllStmt = db.prepare(
+  `SELECT ${COLUMNS} FROM garments
+   WHERE (? = 0 OR name LIKE ? ESCAPE '\\')
+     AND (? = 0 OR category = ?)
+     AND (? IS NULL OR in_stock = ?)
+   ORDER BY id`
+);
+const selectByIdStmt = db.prepare(`SELECT ${COLUMNS} FROM garments WHERE id = ?`);
+const insertStmt = db.prepare(
+  "INSERT INTO garments (name, category, price, material, in_stock, image) VALUES (?, ?, ?, ?, ?, ?)"
+);
+const updateStmt = db.prepare(
+  "UPDATE garments SET name = ?, category = ?, price = ?, material = ?, in_stock = ?, image = ? WHERE id = ?"
+);
+const deleteStmt = db.prepare("DELETE FROM garments WHERE id = ?");
+const statsTotalsStmt = db.prepare(
+  `SELECT COUNT(*) AS total,
+          COUNT(CASE WHEN in_stock = 1 THEN 1 END) AS inStock,
+          COALESCE(ROUND(AVG(price), 2), 0) AS averagePrice
+   FROM garments`
+);
+const statsByCategoryStmt = db.prepare(
+  "SELECT category, COUNT(*) AS total FROM garments GROUP BY category"
+);
+
+function toRow(row) {
+  return { ...row, inStock: row.inStock === 1 };
+}
+
+function escapeLike(text) {
+  return text.replace(/[\\%_]/g, "\\$&");
+}
+
+function all(filters) {
+  const { search, category, inStock } = filters || {};
+
+  const searchText = typeof search === "string" ? search.trim() : "";
+  const hasSearch = searchText !== "";
+  const pattern = hasSearch ? `%${escapeLike(searchText)}%` : "";
+
+  const hasCategory = typeof category === "string" && category !== "";
+  const categoryValue = hasCategory ? category : "";
+
+  const inStockValue = typeof inStock === "boolean" ? (inStock ? 1 : 0) : null;
+
+  return selectAllStmt
+    .all(hasSearch ? 1 : 0, pattern, hasCategory ? 1 : 0, categoryValue, inStockValue, inStockValue)
+    .map(toRow);
+}
+
+function find(id) {
+  if (!Number.isInteger(id)) return null;
+  const row = selectByIdStmt.get(id);
+  return row ? toRow(row) : null;
+}
+
+function insert(data) {
+  const info = insertStmt.run(
+    data.name,
+    data.category,
+    data.price,
+    data.material,
+    data.inStock ? 1 : 0,
+    data.image ?? ""
+  );
+  return find(Number(info.lastInsertRowid));
+}
+
+function replace(id, data) {
+  if (!Number.isInteger(id)) return null;
+  const info = updateStmt.run(
+    data.name,
+    data.category,
+    data.price,
+    data.material,
+    data.inStock ? 1 : 0,
+    data.image ?? "",
+    id
+  );
+  return info.changes === 0 ? null : find(id);
+}
+
+function remove(id) {
+  if (!Number.isInteger(id)) return false;
+  return deleteStmt.run(id).changes > 0;
+}
+
+function stats() {
+  const totals = statsTotalsStmt.get();
+  const byCategory = Object.fromEntries(CATEGORIES.map((c) => [c, 0]));
+  for (const row of statsByCategoryStmt.all()) {
+    byCategory[row.category] = row.total;
+  }
+  return {
+    total: totals.total,
+    inStock: totals.inStock,
+    averagePrice: totals.averagePrice,
+    byCategory,
+  };
+}
+
+module.exports = { all, find, insert, replace, remove, stats };
+
+storesModel.js is the CRUD model for stores, with opensSunday converted to a boolean.
+
+js
+const db = require("../db/connection");
+
+const COLUMNS = "id, name, city, address, hours, opens_sunday AS opensSunday, image";
+
+const selectAllStmt = db.prepare(`SELECT ${COLUMNS} FROM stores ORDER BY id`);
+const selectByIdStmt = db.prepare(`SELECT ${COLUMNS} FROM stores WHERE id = ?`);
+const insertStmt = db.prepare(
+  "INSERT INTO stores (name, city, address, hours, opens_sunday, image) VALUES (?, ?, ?, ?, ?, ?)"
+);
+const updateStmt = db.prepare(
+  "UPDATE stores SET name = ?, city = ?, address = ?, hours = ?, opens_sunday = ?, image = ? WHERE id = ?"
+);
+const deleteStmt = db.prepare("DELETE FROM stores WHERE id = ?");
+
+function toRow(row) {
+  return { ...row, opensSunday: row.opensSunday === 1 };
+}
+
+function all() {
+  return selectAllStmt.all().map(toRow);
+}
+
+function find(id) {
+  if (!Number.isInteger(id)) return null;
+  const row = selectByIdStmt.get(id);
+  return row ? toRow(row) : null;
+}
+
+function insert(data) {
+  const info = insertStmt.run(
+    data.name,
+    data.city,
+    data.address,
+    data.hours,
+    data.opensSunday ? 1 : 0,
+    data.image ?? ""
+  );
+  return find(Number(info.lastInsertRowid));
+}
+
+function replace(id, data) {
+  if (!Number.isInteger(id)) return null;
+  const info = updateStmt.run(
+    data.name,
+    data.city,
+    data.address,
+    data.hours,
+    data.opensSunday ? 1 : 0,
+    data.image ?? "",
+    id
+  );
+  return info.changes === 0 ? null : find(id);
+}
+
+function remove(id) {
+  if (!Number.isInteger(id)) return false;
+  return deleteStmt.run(id).changes > 0;
+}
+
+module.exports = { all, find, insert, replace, remove };
+
+looksModel.js is the CRUD model for lookbook entries, with published converted to a boolean.
+
+js
+const db = require("../db/connection");
+
+const COLUMNS = "id, title, season, description, published, image";
+
+const selectAllStmt = db.prepare(`SELECT ${COLUMNS} FROM looks ORDER BY id`);
+const selectByIdStmt = db.prepare(`SELECT ${COLUMNS} FROM looks WHERE id = ?`);
+const insertStmt = db.prepare(
+  "INSERT INTO looks (title, season, description, published, image) VALUES (?, ?, ?, ?, ?)"
+);
+const updateStmt = db.prepare(
+  "UPDATE looks SET title = ?, season = ?, description = ?, published = ?, image = ? WHERE id = ?"
+);
+const deleteStmt = db.prepare("DELETE FROM looks WHERE id = ?");
+
+function toRow(row) {
+  return { ...row, published: row.published === 1 };
+}
+
+function all() {
+  return selectAllStmt.all().map(toRow);
+}
+
+function find(id) {
+  if (!Number.isInteger(id)) return null;
+  const row = selectByIdStmt.get(id);
+  return row ? toRow(row) : null;
+}
+
+function insert(data) {
+  const info = insertStmt.run(
+    data.title,
+    data.season,
+    data.description,
+    data.published ? 1 : 0,
+    data.image ?? ""
+  );
+  return find(Number(info.lastInsertRowid));
+}
+
+function replace(id, data) {
+  if (!Number.isInteger(id)) return null;
+  const info = updateStmt.run(
+    data.title,
+    data.season,
+    data.description,
+    data.published ? 1 : 0,
+    data.image ?? "",
+    id
+  );
+  return info.changes === 0 ? null : find(id);
+}
+
+function remove(id) {
+  if (!Number.isInteger(id)) return false;
+  return deleteStmt.run(id).changes > 0;
+}
+
+module.exports = { all, find, insert, replace, remove };
+
+customersModel.js is the CRUD model for customers, mapping full_name to fullName and newsletter to a boolean.
+
+js
+const db = require("../db/connection");
+
+const COLUMNS = "id, full_name AS fullName, email, city, newsletter";
+
+const selectAllStmt = db.prepare(`SELECT ${COLUMNS} FROM customers ORDER BY id`);
+const selectByIdStmt = db.prepare(`SELECT ${COLUMNS} FROM customers WHERE id = ?`);
+const insertStmt = db.prepare(
+  "INSERT INTO customers (full_name, email, city, newsletter) VALUES (?, ?, ?, ?)"
+);
+const updateStmt = db.prepare(
+  "UPDATE customers SET full_name = ?, email = ?, city = ?, newsletter = ? WHERE id = ?"
+);
+const deleteStmt = db.prepare("DELETE FROM customers WHERE id = ?");
+
+function toRow(row) {
+  return { ...row, newsletter: row.newsletter === 1 };
+}
+
+function all() {
+  return selectAllStmt.all().map(toRow);
+}
+
+function find(id) {
+  if (!Number.isInteger(id)) return null;
+  const row = selectByIdStmt.get(id);
+  return row ? toRow(row) : null;
+}
+
+function insert(data) {
+  const info = insertStmt.run(
+    data.fullName,
+    data.email,
+    data.city,
+    data.newsletter ? 1 : 0
+  );
+  return find(Number(info.lastInsertRowid));
+}
+
+function replace(id, data) {
+  if (!Number.isInteger(id)) return null;
+  const info = updateStmt.run(
+    data.fullName,
+    data.email,
+    data.city,
+    data.newsletter ? 1 : 0,
+    id
+  );
+  return info.changes === 0 ? null : find(id);
+}
+
+function remove(id) {
+  if (!Number.isInteger(id)) return false;
+  return deleteStmt.run(id).changes > 0;
+}
+
+module.exports = { all, find, insert, replace, remove };
+
+ordersModel.js is the CRUD model for orders, mapping customer_id to customerId; it has no booleans.
+
+js
+const db = require("../db/connection");
+
+const COLUMNS = "id, customer_id AS customerId, status, country, total";
+
+const selectAllStmt = db.prepare(`SELECT ${COLUMNS} FROM orders ORDER BY id`);
+const selectByIdStmt = db.prepare(`SELECT ${COLUMNS} FROM orders WHERE id = ?`);
+const insertStmt = db.prepare(
+  "INSERT INTO orders (customer_id, status, country, total) VALUES (?, ?, ?, ?)"
+);
+const updateStmt = db.prepare(
+  "UPDATE orders SET customer_id = ?, status = ?, country = ?, total = ? WHERE id = ?"
+);
+const deleteStmt = db.prepare("DELETE FROM orders WHERE id = ?");
+
+function all() {
+  return selectAllStmt.all();
+}
+
+function find(id) {
+  if (!Number.isInteger(id)) return null;
+  return selectByIdStmt.get(id) ?? null;
+}
+
+function insert(data) {
+  const info = insertStmt.run(data.customerId, data.status, data.country, data.total);
+  return find(Number(info.lastInsertRowid));
+}
+
+function replace(id, data) {
+  if (!Number.isInteger(id)) return null;
+  const info = updateStmt.run(data.customerId, data.status, data.country, data.total, id);
+  return info.changes === 0 ? null : find(id);
+}
+
+function remove(id) {
+  if (!Number.isInteger(id)) return false;
+  return deleteStmt.run(id).changes > 0;
+}
+
+module.exports = { all, find, insert, replace, remove };
+
+orderItemsModel.js is the CRUD model for order lines, mapping order_id and garment_id; UNIQUE and FOREIGN KEY errors pass through untouched.
+
+js
+const db = require("../db/connection");
+
+const COLUMNS = "id, order_id AS orderId, garment_id AS garmentId, quantity, size";
+
+const selectAllStmt = db.prepare(`SELECT ${COLUMNS} FROM order_items ORDER BY id`);
+const selectByIdStmt = db.prepare(`SELECT ${COLUMNS} FROM order_items WHERE id = ?`);
+const insertStmt = db.prepare(
+  "INSERT INTO order_items (order_id, garment_id, quantity, size) VALUES (?, ?, ?, ?)"
+);
+const updateStmt = db.prepare(
+  "UPDATE order_items SET order_id = ?, garment_id = ?, quantity = ?, size = ? WHERE id = ?"
+);
+const deleteStmt = db.prepare("DELETE FROM order_items WHERE id = ?");
+
+function all() {
+  return selectAllStmt.all();
+}
+
+function find(id) {
+  if (!Number.isInteger(id)) return null;
+  return selectByIdStmt.get(id) ?? null;
+}
+
+function insert(data) {
+  const info = insertStmt.run(data.orderId, data.garmentId, data.quantity, data.size);
+  return find(Number(info.lastInsertRowid));
+}
+
+function replace(id, data) {
+  if (!Number.isInteger(id)) return null;
+  const info = updateStmt.run(data.orderId, data.garmentId, data.quantity, data.size, id);
+  return info.changes === 0 ? null : find(id);
+}
+
+function remove(id) {
+  if (!Number.isInteger(id)) return false;
+  return deleteStmt.run(id).changes > 0;
+}
+
+module.exports = { all, find, insert, replace, remove };
+
+repairsModel.js is the CRUD model for repair requests, mapping customer_id and store_id.
+
+js
+const db = require("../db/connection");
+
+const COLUMNS = "id, customer_id AS customerId, store_id AS storeId, description, status";
+
+const selectAllStmt = db.prepare(`SELECT ${COLUMNS} FROM repairs ORDER BY id`);
+const selectByIdStmt = db.prepare(`SELECT ${COLUMNS} FROM repairs WHERE id = ?`);
+const insertStmt = db.prepare(
+  "INSERT INTO repairs (customer_id, store_id, description, status) VALUES (?, ?, ?, ?)"
+);
+const updateStmt = db.prepare(
+  "UPDATE repairs SET customer_id = ?, store_id = ?, description = ?, status = ? WHERE id = ?"
+);
+const deleteStmt = db.prepare("DELETE FROM repairs WHERE id = ?");
+
+function all() {
+  return selectAllStmt.all();
+}
+
+function find(id) {
+  if (!Number.isInteger(id)) return null;
+  return selectByIdStmt.get(id) ?? null;
+}
+
+function insert(data) {
+  const info = insertStmt.run(data.customerId, data.storeId, data.description, data.status);
+  return find(Number(info.lastInsertRowid));
+}
+
+function replace(id, data) {
+  if (!Number.isInteger(id)) return null;
+  const info = updateStmt.run(data.customerId, data.storeId, data.description, data.status, id);
+  return info.changes === 0 ? null : find(id);
+}
+
+function remove(id) {
+  if (!Number.isInteger(id)) return false;
+  return deleteStmt.run(id).changes > 0;
+}
+
+module.exports = { all, find, insert, replace, remove };
+
+reviewsModel.js is the CRUD model for garment reviews, mapping garment_id to garmentId.
+
+js
+const db = require("../db/connection");
+
+const COLUMNS = "id, garment_id AS garmentId, author, rating, comment";
+
+const selectAllStmt = db.prepare(`SELECT ${COLUMNS} FROM reviews ORDER BY id`);
+const selectByIdStmt = db.prepare(`SELECT ${COLUMNS} FROM reviews WHERE id = ?`);
+const insertStmt = db.prepare(
+  "INSERT INTO reviews (garment_id, author, rating, comment) VALUES (?, ?, ?, ?)"
+);
+const updateStmt = db.prepare(
+  "UPDATE reviews SET garment_id = ?, author = ?, rating = ?, comment = ? WHERE id = ?"
+);
+const deleteStmt = db.prepare("DELETE FROM reviews WHERE id = ?");
+
+function all() {
+  return selectAllStmt.all();
+}
+
+function find(id) {
+  if (!Number.isInteger(id)) return null;
+  return selectByIdStmt.get(id) ?? null;
+}
+
+function insert(data) {
+  const info = insertStmt.run(data.garmentId, data.author, data.rating, data.comment);
+  return find(Number(info.lastInsertRowid));
+}
+
+function replace(id, data) {
+  if (!Number.isInteger(id)) return null;
+  const info = updateStmt.run(data.garmentId, data.author, data.rating, data.comment, id);
+  return info.changes === 0 ? null : find(id);
+}
+
+function remove(id) {
+  if (!Number.isInteger(id)) return false;
+  return deleteStmt.run(id).changes > 0;
+}
+
+module.exports = { all, find, insert, replace, remove };
+
+fabricsModel.js is the CRUD model for fabrics, with organic converted to a boolean.
+
+js
+const db = require("../db/connection");
+
+const COLUMNS = "id, name, origin, gsm, organic";
+
+const selectAllStmt = db.prepare(`SELECT ${COLUMNS} FROM fabrics ORDER BY id`);
+const selectByIdStmt = db.prepare(`SELECT ${COLUMNS} FROM fabrics WHERE id = ?`);
+const insertStmt = db.prepare(
+  "INSERT INTO fabrics (name, origin, gsm, organic) VALUES (?, ?, ?, ?)"
+);
+const updateStmt = db.prepare(
+  "UPDATE fabrics SET name = ?, origin = ?, gsm = ?, organic = ? WHERE id = ?"
+);
+const deleteStmt = db.prepare("DELETE FROM fabrics WHERE id = ?");
+
+function toRow(row) {
+  return { ...row, organic: row.organic === 1 };
+}
+
+function all() {
+  return selectAllStmt.all().map(toRow);
+}
+
+function find(id) {
+  if (!Number.isInteger(id)) return null;
+  const row = selectByIdStmt.get(id);
+  return row ? toRow(row) : null;
+}
+
+function insert(data) {
+  const info = insertStmt.run(data.name, data.origin, data.gsm, data.organic ? 1 : 0);
+  return find(Number(info.lastInsertRowid));
+}
+
+function replace(id, data) {
+  if (!Number.isInteger(id)) return null;
+  const info = updateStmt.run(data.name, data.origin, data.gsm, data.organic ? 1 : 0, id);
+  return info.changes === 0 ? null : find(id);
+}
+
+function remove(id) {
+  if (!Number.isInteger(id)) return false;
+  return deleteStmt.run(id).changes > 0;
+}
+
+module.exports = { all, find, insert, replace, remove };
+
+workshopsModel.js is the CRUD model for workshops, mapping family_run to a boolean familyRun.
+
+js
+const db = require("../db/connection");
+
+const COLUMNS = "id, name, city, employees, family_run AS familyRun";
+
+const selectAllStmt = db.prepare(`SELECT ${COLUMNS} FROM workshops ORDER BY id`);
+const selectByIdStmt = db.prepare(`SELECT ${COLUMNS} FROM workshops WHERE id = ?`);
+const insertStmt = db.prepare(
+  "INSERT INTO workshops (name, city, employees, family_run) VALUES (?, ?, ?, ?)"
+);
+const updateStmt = db.prepare(
+  "UPDATE workshops SET name = ?, city = ?, employees = ?, family_run = ? WHERE id = ?"
+);
+const deleteStmt = db.prepare("DELETE FROM workshops WHERE id = ?");
+
+function toRow(row) {
+  return { ...row, familyRun: row.familyRun === 1 };
+}
+
+function all() {
+  return selectAllStmt.all().map(toRow);
+}
+
+function find(id) {
+  if (!Number.isInteger(id)) return null;
+  const row = selectByIdStmt.get(id);
+  return row ? toRow(row) : null;
+}
+
+function insert(data) {
+  const info = insertStmt.run(data.name, data.city, data.employees, data.familyRun ? 1 : 0);
+  return find(Number(info.lastInsertRowid));
+}
+
+function replace(id, data) {
+  if (!Number.isInteger(id)) return null;
+  const info = updateStmt.run(data.name, data.city, data.employees, data.familyRun ? 1 : 0, id);
+  return info.changes === 0 ? null : find(id);
+}
+
+function remove(id) {
+  if (!Number.isInteger(id)) return false;
+  return deleteStmt.run(id).changes > 0;
+}
+
+module.exports = { all, find, insert, replace, remove };
+SQL statements in garmentsModel.js
+
+COLUMNS is the fixed string id, name, category, price, material, in_stock AS inStock, image.
+
+all(filters)
+sql
+SELECT <COLUMNS> FROM garments
+WHERE (? = 0 OR name LIKE ? ESCAPE '\')
+  AND (? = 0 OR category = ?)
+  AND (? IS NULL OR in_stock = ?)
+ORDER BY id
+
+Six ? values, in order: search flag, %escaped search%, category flag, category, inStock (1, 0 or null), inStock again.
+
+find(id) (also used to return the row after insert and replace)
+sql
+SELECT <COLUMNS> FROM garments WHERE id = ?
+insert(data)
+sql
+INSERT INTO garments (name, category, price, material, in_stock, image) VALUES (?, ?, ?, ?, ?, ?)
+replace(id, data)
+sql
+UPDATE garments SET name = ?, category = ?, price = ?, material = ?, in_stock = ?, image = ? WHERE id = ?
+remove(id)
+sql
+DELETE FROM garments WHERE id = ?
+stats(), totals (no user values)
+sql
+SELECT COUNT(*) AS total,
+       COUNT(CASE WHEN in_stock = 1 THEN 1 END) AS inStock,
+       COALESCE(ROUND(AVG(price), 2), 0) AS averagePrice
+FROM garments
+stats(), by category (no user values)
+sql
+SELECT category, COUNT(*) AS total FROM garments GROUP BY category
+
+All user-supplied values reach SQL only through ?. The one string built by interpolation is COLUMNS, which is a constant in the code. The % wildcards are added in JS after \, % and _ are escaped, and they are bound as a value, never concatenated into the SQL.
+
+One limitation: SQLite's LIKE is case-insensitive only for ASCII letters, so a search for á won't match Á. Fixing that needs a custom collation or a normalized column, which would mean changing the schema, so I left it.
+
+### Qué encontré mal y cómo lo detecté
+We read the answer against our checklist before copying anything. The ten keys of index.js match the names our controllers already import (garments, orderItems and so on), all the models have the five methods of store.js, and find, replace and remove check Number.isInteger before querying. There is no try/catch, so UNIQUE and FOREIGN KEY errors will travel up to the error handler. The garments filters and the stats run in SQL with ? placeholders, and byCategory always has the seven categories.
+
+The only problem was ours: when we copied the files, we forgot to create workshopsModel.js. We found it when we ran a test script and Node answered "Cannot find module './workshopsModel'" from line 10 of index.js, which told us that the first nine models had loaded correctly. We created the file and the test passed.
+
+We also searched the project for storeKind and found that server.js imports it from data/store.js to print where the data is stored. The new models do not export it, so we will have to change those two lines in server.js before deleting store.js.
+
+How we checked it: reading the code, then running a script that calls the garments model. It counted the 20 garments, searched for "trench", counted the garments out of stock, printed the stats, checked that find returns null for a missing or non-integer id, and checked that removing garment 10 is blocked by the foreign key (SQLITE_CONSTRAINT_FOREIGNKEY).
+
+After connecting the controllers we ran our Postman collection and tried the 409 cases by hand: deleting garment 10, which is in an order line, and creating a garment whose name already exists. Both answered 409 with a clear message.
+
+### Qué le dije después / qué cambié a mano
+We did not need a second prompt for the models. The answer worked as it was, and our only fix was creating the file we had forgotten to copy.
+
+The rest of the work is ours and we did it by hand: we changed the require in every controller from ../data/store to ../models, we replaced the JavaScript filtering and the stats calculation in the garments controller with calls to garments.all(filters) and garments.stats(), and we added the 409 answers for UNIQUE and FOREIGN KEY errors in the error handler of app.js.
+
+After connecting the controllers, our first start of the server failed with "ReferenceError: garmentStats is not defined" in garmentsController.js. While replacing the JavaScript filtering in listGarments we had deleted the garmentStats function as well, so the module.exports at the end named a function that no longer existed. We found it from the line number in the error, put the function back with a call to garments.stats(), and the server started. We then checked the 409 answers from the terminal with Node's fetch: deleting garment 10, which is in an order line, and creating a garment whose name already exists, both answered 409 with a clear message. Finally we replaced the storeKind lines of server.js, deleted store.js, seed.js and japs.db, and checked every page of the website again.
