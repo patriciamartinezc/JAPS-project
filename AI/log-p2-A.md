@@ -677,7 +677,192 @@ reset.js also deletes any -wal, -shm and -journal files next to the database fil
 
 - Everything else matched the README: 10 tables, 6 foreign keys with the ON DELETE rules we chose, the 8 closed lists and the numeric ranges of the CHECKs, the UNIQUE constraints, and the seed rows and ids.
 
-- How we checked it: reading the code against our README, then running npm run db:reset, npm run db:migrate (second run prints Skipped), counting the rows of every table and running PRAGMA foreign_key_check.
+- How we checked it: reading the code against our README, then running npm run db:reset, npm run db:migrate (second run prints Skipped), counting the rows of every table (which matched our seed) and running PRAGMA foreign_key_check.
 
 ### Qué le dije después / qué cambié a mano
 We did not need a second prompt for the schema. The only change was the example path in the error messages (./data/japs.db -> ./app.db).
+
+
+## Iteración 2 con los mismos cuatro títulos 
+This iteration is for the models. 
+### Prompt enviado.
+ROLE AND CONTEXT
+You are a backend developer with experience in Node.js and SQLite.
+
+I am building a REST API for a clothing brand called JAPS (garments, stores, looks, customers, orders, order items, repairs, reviews, fabrics and workshops). Stack: Express 5, Node 24, CommonJS (require, not import) and better-sqlite3.
+
+The SQLite schema already exists and works. Now I am replacing the old data layer, src/data/store.js, with one model per table in src/models/. The layers are: routes -> controllers -> models -> database. Only the models run SQL.
+
+MY REAL INPUT
+Database schema (already created, do not change it):
+-- Clothing items sold by the brand.
+CREATE TABLE garments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE CHECK (length(trim(name)) > 0 AND length(name) <= 60),
+  category TEXT NOT NULL CHECK (category IN ('shirts', 'dresses', 'skirts', 'jackets', 'trousers', 'shoes', 'bags')), -- closed list: garment categories
+  price REAL NOT NULL CHECK (price BETWEEN 1 AND 2000),
+  material TEXT NOT NULL CHECK (length(trim(material)) > 0 AND length(material) <= 80),
+  in_stock INTEGER NOT NULL CHECK (in_stock IN (0, 1)),
+  image TEXT NOT NULL DEFAULT '' CHECK (length(image) <= 120)
+);
+
+-- Physical JAPS shops where customers can buy and bring items for repair.
+CREATE TABLE stores (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE CHECK (length(trim(name)) > 0 AND length(name) <= 60),
+  city TEXT NOT NULL CHECK (city IN ('Madrid', 'Barcelona', 'Porto')), -- closed list: store cities
+  address TEXT NOT NULL CHECK (length(trim(address)) > 0 AND length(address) <= 80),
+  hours TEXT NOT NULL CHECK (length(trim(hours)) > 0 AND length(hours) <= 160),
+  opens_sunday INTEGER NOT NULL CHECK (opens_sunday IN (0, 1)),
+  image TEXT NOT NULL DEFAULT '' CHECK (length(image) <= 120)
+);
+
+-- Lookbook entries that show how garments are styled each season.
+CREATE TABLE looks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL CHECK (length(trim(title)) > 0 AND length(title) <= 80),
+  season TEXT NOT NULL CHECK (season IN ('autumn-2026', 'spring-2026')), -- closed list: lookbook seasons
+  description TEXT NOT NULL CHECK (length(trim(description)) > 0 AND length(description) <= 300),
+  published INTEGER NOT NULL CHECK (published IN (0, 1)),
+  image TEXT NOT NULL DEFAULT '' CHECK (length(image) <= 120)
+);
+
+-- People who have an account with the brand.
+CREATE TABLE customers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  full_name TEXT NOT NULL CHECK (length(trim(full_name)) > 0 AND length(full_name) <= 60),
+  email TEXT NOT NULL UNIQUE CHECK (email LIKE '%_@_%._%' AND length(email) <= 80),
+  city TEXT NOT NULL CHECK (length(trim(city)) > 0 AND length(city) <= 40),
+  newsletter INTEGER NOT NULL CHECK (newsletter IN (0, 1))
+);
+
+-- Purchases placed by customers, with their status, destination country and total.
+CREATE TABLE orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  -- A customer who still has orders cannot be deleted, so order history is never lost.
+  customer_id INTEGER NOT NULL REFERENCES customers (id) ON DELETE RESTRICT,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'shipped', 'delivered')), -- closed list: order statuses
+  country TEXT NOT NULL CHECK (country IN ('Spain', 'Portugal', 'Other')), -- closed list: destination countries
+  total REAL NOT NULL CHECK (total BETWEEN 0 AND 10000)
+);
+
+-- The garments (with quantity and size) that make up each order.
+CREATE TABLE order_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  -- Lines have no meaning without their order, so deleting an order deletes its lines.
+  order_id INTEGER NOT NULL REFERENCES orders (id) ON DELETE CASCADE,
+  -- A garment that appears in an order cannot be deleted, so past orders stay accurate.
+  garment_id INTEGER NOT NULL REFERENCES garments (id) ON DELETE RESTRICT,
+  quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 20),
+  size TEXT NOT NULL CHECK (size IN ('XS', 'S', 'M', 'L', 'XL', 'XXL')), -- closed list: sizes
+  UNIQUE (order_id, garment_id, size)
+);
+
+-- Free lifetime repair requests that customers leave at a store.
+CREATE TABLE repairs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  -- A customer with repair requests cannot be deleted, so the repair record is kept.
+  customer_id INTEGER NOT NULL REFERENCES customers (id) ON DELETE RESTRICT,
+  -- A store with repair requests cannot be deleted, so we know where each repair was left.
+  store_id INTEGER NOT NULL REFERENCES stores (id) ON DELETE RESTRICT,
+  description TEXT NOT NULL CHECK (length(trim(description)) > 0 AND length(description) <= 200),
+  status TEXT NOT NULL CHECK (status IN ('received', 'in-progress', 'done')) -- closed list: repair statuses
+);
+
+-- Customer reviews and ratings of garments.
+CREATE TABLE reviews (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  -- Reviews only make sense for an existing garment, so they are deleted with it.
+  garment_id INTEGER NOT NULL REFERENCES garments (id) ON DELETE CASCADE,
+  author TEXT NOT NULL CHECK (length(trim(author)) > 0 AND length(author) <= 40),
+  rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  comment TEXT NOT NULL CHECK (length(trim(comment)) > 0 AND length(comment) <= 300)
+);
+
+-- Fabrics used by the brand, with their origin and weight.
+CREATE TABLE fabrics (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE CHECK (length(trim(name)) > 0 AND length(name) <= 60),
+  origin TEXT NOT NULL CHECK (origin IN ('Spain', 'Portugal', 'Italy')), -- closed list: fabric origins
+  gsm INTEGER NOT NULL CHECK (gsm BETWEEN 20 AND 800),
+  organic INTEGER NOT NULL CHECK (organic IN (0, 1))
+);
+
+-- Workshops where the garments are made.
+CREATE TABLE workshops (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL CHECK (length(trim(name)) > 0 AND length(name) <= 60),
+  city TEXT NOT NULL CHECK (length(trim(city)) > 0 AND length(city) <= 40),
+  employees INTEGER NOT NULL CHECK (employees BETWEEN 1 AND 500),
+  family_run INTEGER NOT NULL CHECK (family_run IN (0, 1))
+);
+
+What store.js does today and what the controllers rely on. Every table has five methods:
+table.all() -> every row, as an array, ordered by id
+table.find(id) -> one row, or undefined (an id that is not a whole number never matches a row)
+table.insert(data) -> inserts, the database picks the id, returns the new row
+table.replace(id, data) -> overwrites the row, returns it, or undefined if there is none
+table.remove(id) -> true if a row was deleted, false if there was none
+Booleans are stored as 1/0 and returned as true/false. Controllers import the tables like this: const { garments, orderItems } = require("../data/store"); and I want to change only the path to "../models".
+
+How the garments controller filters and computes the stats today (in JavaScript, this is what must move to SQL):
+let result = garments.all();
+if (search) result = result.filter((g) => g.name.toLowerCase().includes(search.trim().toLowerCase()));
+if (category) result = result.filter((g) => g.category === category);
+if (inStock) result = result.filter((g) => g.inStock === (inStock === "true"));
+// stats: total, inStock count, averagePrice rounded to 2 decimals (0 if there are no garments),
+// and byCategory with every category present, even with 0 garments
+
+Expected GET /api/garments/stats response:
+{ "total": 20, "inStock": 18, "averagePrice": 172.75, "byCategory": { "shirts": 2, "dresses": 3, "skirts": 2, "jackets": 5, "trousers": 5, "shoes": 2, "bags": 1 } }
+
+CONSTRAINTS
+Files and exports
+
+src/models/index.js exports an object with exactly these keys: garments, stores, looks, customers, orders, orderItems, repairs, reviews, fabrics, workshops. Each key is the model of one table.
+
+One file per model: garmentsModel.js, storesModel.js, looksModel.js, customersModel.js, ordersModel.js, orderItemsModel.js, repairsModel.js, reviewsModel.js, fabricsModel.js, workshopsModel.js. Each one requires the connection from src/db/connection.js. Do not write a users model.
+
+Methods
+
+Every model has all(), find(id), insert(data), replace(id, data) and remove(id), with the same names and behaviour as store.js, except that find and replace return null (not undefined) when there is no row.
+
+find, replace and remove must check Number.isInteger(id) first and answer null, null and false without querying the database when the id is not a whole number.
+
+insert and replace return the saved row. all() returns the rows ordered by id.
+
+Conversion
+
+Rows leave the model in camelCase (in_stock -> inStock, customer_id -> customerId, order_id -> orderId, garment_id -> garmentId, store_id -> storeId, full_name -> fullName, opens_sunday -> opensSunday, family_run -> familyRun), with booleans as true/false. Data enters the model in camelCase and booleans are stored as 1/0.
+
+Errors
+
+Do not wrap the SQL in try/catch. UNIQUE and FOREIGN KEY errors must travel up unchanged, because the Express error handler will turn them into an HTTP 409.
+
+garments only
+
+garments.all(filters) accepts { search, category, inStock }. Each one may be undefined or an empty string, which means "not given". inStock arrives as a real boolean. Filtering runs in SQL with one WHERE built from fixed conditions, and every value goes through a ? placeholder.
+
+search is a case-insensitive match on name. The model adds the % itself, and the characters % and _ typed by the user are treated as plain text (use ESCAPE).
+
+garments.stats() returns { total, inStock, averagePrice, byCategory } in the same shape as the expected response above, computed in SQL with COUNT, AVG and GROUP BY. averagePrice is rounded to 2 decimals and is 0 when there are no garments. byCategory always has the seven categories (shirts, dresses, skirts, jackets, trousers, shoes, bags), with 0 for those that have no garments.
+
+Security
+
+Every value that reaches SQL goes through a ? placeholder. Table and column names are fixed in the code. Prepare each statement once, when the model file is loaded.
+
+DO NOT
+Do not change the schema or the migrations, and do not create tables or columns.
+Do not change controllers, validators or routes.
+Do not use an ORM, MongoDB or any other database library.
+Do not use import or export: this project uses CommonJS (require and module.exports).
+Do not hide errors with try/catch and do not add methods that are not listed.
+
+OUTPUT FORMAT
+Give me exactly these files, each in its own code block with its path as the title: src/models/index.js and the ten model files listed above.
+Before each file, write one sentence explaining what it does.
+After the files, list every SQL statement of garmentsModel.js so I can check that all values use ?.
+If the answer is too long for one message, stop after a complete file and I will type "continue".
+### Qué devolvió la IA.
+### Qué encontré mal y cómo lo detecté. 
+### Qué le dije después / qué cambié a mano.
