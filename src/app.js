@@ -6,14 +6,13 @@
   Every request goes through the pipeline below, top to bottom, until a
   handler sends a response. Order matters, so it is:
     1. middleware (JSON body parser, logger)
-    2. express.static - the pages of public/ (the front end)
-    3. the /api routers - one per resource
-    4. a JSON 404 for anything nobody answered
-    5. the error handler, LAST
+    2. the /api routers - one per resource
+    3. a JSON 404 for anything nobody answered
+    4. the error handler, LAST
   It EXPORTS the app and does not call listen: server.js does that.
 */
 
-const path = require("path");
+
 const express = require("express");
 const logger = require("./middleware/logger");
 
@@ -28,6 +27,7 @@ const reviewsRouter = require("./routes/reviews");
 const fabricsRouter = require("./routes/fabrics");
 const workshopsRouter = require("./routes/workshops");
 const authRouter = require("./routes/auth");
+const listsRouter = require("./routes/lists");
 
 const app = express();
 
@@ -35,13 +35,7 @@ const app = express();
 app.use(express.json()); // parses a JSON body into req.body
 app.use(logger);
 
-// 2. The front end: GET /collections.html sends public/collections.html and
-// GET /js/api.js sends public/js/api.js. It sits BEFORE the API routers: a
-// request for a page or a script is answered here and never reaches them,
-// and the API paths all start with /api, so the two never collide.
-app.use(express.static(path.join(__dirname, "..", "public")));
-
-// 3. The API: pages are /collections.html, data is /api/garments
+// 2. The API: pages are /collections.html, data is /api/garments
 app.use("/api/garments", garmentsRouter);
 app.use("/api/stores", storesRouter);
 app.use("/api/looks", looksRouter);
@@ -53,13 +47,14 @@ app.use("/api/reviews", reviewsRouter);
 app.use("/api/fabrics", fabricsRouter);
 app.use("/api/workshops", workshopsRouter);
 app.use("/api/auth", authRouter);
+app.use("/api/lists", listsRouter);
 
-// 4. Unknown routes: nothing above answered, so say so in JSON (not HTML)
+// 3. Unknown routes: nothing above answered, so say so in JSON (not HTML)
 app.use((req, res) => {
   res.status(404).json({ error: "Route not found" });
 });
 
-// 5. Centralised error handler. Express recognises it as an error handler
+// 4. Centralised error handler. Express recognises it as an error handler
 // because it takes four arguments, so all four must be listed even though
 // next is not used. Registered last so it catches errors from everything above.
 app.use((err, req, res, next) => {
