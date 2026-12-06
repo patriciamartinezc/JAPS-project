@@ -27,6 +27,7 @@ const repairsRouter = require("./routes/repairs");
 const reviewsRouter = require("./routes/reviews");
 const fabricsRouter = require("./routes/fabrics");
 const workshopsRouter = require("./routes/workshops");
+const authRouter = require("./routes/auth");
 
 const app = express();
 
@@ -51,6 +52,7 @@ app.use("/api/repairs", repairsRouter);
 app.use("/api/reviews", reviewsRouter);
 app.use("/api/fabrics", fabricsRouter);
 app.use("/api/workshops", workshopsRouter);
+app.use("/api/auth", authRouter);
 
 // 4. Unknown routes: nothing above answered, so say so in JSON (not HTML)
 app.use((req, res) => {

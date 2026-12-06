@@ -16,14 +16,16 @@ const {
   deleteGarment,
 } = require("../controllers/garmentsController");
 
+const { requireAuth, requireRole } = require("../middleware/auth");
 const router = express.Router();
 
 router.get("/", listGarments);
 // "/stats" must come BEFORE "/:id", or Express would take "stats" for an id
 router.get("/stats", garmentStats);
 router.get("/:id", getGarment);
-router.post("/", createGarment);
-router.put("/:id", replaceGarment);
-router.delete("/:id", deleteGarment);
+// Only authenticated administrators can create, update or delete garments.
+router.post("/", requireAuth, requireRole("admin"), createGarment);
+router.put("/:id", requireAuth, requireRole("admin"), replaceGarment);
+router.delete("/:id", requireAuth, requireRole("admin"), deleteGarment);
 
 module.exports = router;

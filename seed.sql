@@ -76,3 +76,8 @@ INSERT INTO reviews (id, garment_id, author, rating, comment) VALUES
   (2, 10, 'Sofía Rodríguez', 4, 'Keeps off a shower. The belt is a little long.'),
   (3, 13, 'Ariadna Calzado', 5, 'The pleats hold their shape after a day of wear.'),
   (4, 1, 'Patricia Martínez', 4, 'Lovely beadwork, and it does take a while to finish.');
+
+-- Demo users for authentication and authorization tests
+INSERT INTO users (id, name, email, password_hash, role) VALUES
+  (1, 'JAPS Admin', 'admin@japs.example', '$2b$10$kJ2L.anSonEJu06TKN0qV.NS21l2FEWY16JvqM1sR7ak1az4yNv2y', 'admin'),
+  (2, 'JAPS Customer', 'customer@japs.example', '$2b$10$ik70fDrM6sDzHPfoMk/VoOq2396AMKckZaYnX2qJ21qKGff1nRrea', 'customer');

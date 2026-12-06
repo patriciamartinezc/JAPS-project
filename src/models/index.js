@@ -8,6 +8,7 @@ const repairs = require("./repairsModel");
 const reviews = require("./reviewsModel");
 const fabrics = require("./fabricsModel");
 const workshops = require("./workshopsModel");
+const users = require("./usersModel");
 
 module.exports = {
   garments,
@@ -20,4 +21,5 @@ module.exports = {
   reviews,
   fabrics,
   workshops,
+  users,
 };
