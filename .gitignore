@@ -7,3 +7,4 @@ node_modules/
 .postman/
 postman/collections/
 postman/globals/
+client/dist/
